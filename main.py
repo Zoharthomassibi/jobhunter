@@ -1,5 +1,7 @@
 import os
-import json
+import time
+import smtplib
+from email.message import EmailMessage
 from fastapi import FastAPI, UploadFile, File, HTTPException
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
@@ -38,7 +40,12 @@ class ScanConfig(BaseModel):
 
 @app.get("/health")
 def health():
-    return {"status": "ok", "resume_loaded": bool(STATE["resume_text"])}
+    return {
+        "status": "ok",
+        "resume_loaded": bool(STATE["resume_text"]),
+        "jobs_count": len(STATE["jobs"]),
+        "smtp_configured": bool(os.getenv("SMTP_EMAIL") and os.getenv("SMTP_PASSWORD")),
+    }
 
 
 @app.post("/upload-resume")
@@ -112,6 +119,26 @@ def list_jobs():
     ]
 
 
+@app.post("/test-email")
+def test_email():
+    sender = os.getenv("SMTP_EMAIL")
+    password = os.getenv("SMTP_PASSWORD")
+    if not sender or not password:
+        raise HTTPException(400, "SMTP_EMAIL or SMTP_PASSWORD not set in environment")
+    try:
+        msg = EmailMessage()
+        msg["Subject"] = "Job Hunter — SMTP Test"
+        msg["From"] = sender
+        msg["To"] = sender
+        msg.set_content("SMTP is working! Your Job Hunter can send emails.")
+        with smtplib.SMTP_SSL("smtp.gmail.com", 465) as smtp:
+            smtp.login(sender, password)
+            smtp.send_message(msg)
+        return {"status": "sent", "to": sender}
+    except Exception as e:
+        raise HTTPException(500, f"SMTP failed: {e}")
+
+
 @app.post("/apply")
 def apply_jobs(req: ApplyRequest):
     if not STATE["resume_text"]:
@@ -175,14 +202,13 @@ HTML_PAGE = """
   header{padding-bottom:18px;border-bottom:1px solid var(--border);margin-bottom:22px;display:flex;justify-content:space-between;align-items:flex-end}
   .eyebrow{font-size:.72rem;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);font-weight:600}
   h1{font-size:1.45rem;font-weight:700;margin-top:2px}
-  .grid{display:grid;grid-template-columns:1fr 2fr;gap:18px}
+  .grid{display:grid;grid-template-columns:360px 1fr;gap:18px}
   .panel{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:18px;margin-bottom:18px}
   .panel-title{font-size:.78rem;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);font-weight:600;margin-bottom:12px}
   .field{margin-bottom:12px}
   .field label{display:block;font-size:.7rem;color:var(--muted);margin-bottom:4px;text-transform:uppercase;letter-spacing:.04em}
-  .field input, .field select{width:100%;background:var(--surface-2);border:1px solid var(--border);color:var(--text);border-radius:8px;padding:8px 10px;font-size:.85rem}
-  .field input:focus{outline:none;border-color:var(--accent)}
-  .btn{background:var(--accent);color:#fff;border:none;border-radius:8px;padding:9px 16px;font-size:.82rem;font-weight:600;cursor:pointer}
+  .field input{width:100%;background:var(--surface-2);border:1px solid var(--border);color:var(--text);border-radius:8px;padding:8px 10px;font-size:.85rem}
+  .btn{background:var(--accent);color:#fff;border:none;border-radius:8px;padding:9px 16px;font-size:.82rem;font-weight:600;cursor:pointer;transition:.15s}
   .btn:hover{filter:brightness(1.1)}
   .btn:disabled{opacity:.5;cursor:not-allowed}
   .btn-green{background:var(--green)}
@@ -193,14 +219,14 @@ HTML_PAGE = """
   .job-title{font-weight:600;font-size:.95rem}
   .job-meta{font-size:.75rem;color:var(--muted);margin-top:4px;font-family:'JetBrains Mono',monospace}
   .job-meta a{color:var(--accent);text-decoration:none}
-  .score{font-family:'JetBrains Mono',monospace;font-size:1.2rem;font-weight:600;color:var(--green);min-width:52px;text-align:right}
+  .score{font-family:'JetBrains Mono',monospace;font-size:1.15rem;font-weight:600;color:var(--green);min-width:48px;text-align:right}
   .score.low{color:var(--amber)}
   .job-actions{display:flex;align-items:center;gap:12px}
   .checkbox{width:18px;height:18px;cursor:pointer}
-  .toast{position:fixed;bottom:24px;right:24px;background:var(--surface-2);border:1px solid var(--border);border-left:3px solid var(--green);padding:12px 16px;border-radius:10px;font-size:.82rem;max-width:340px;opacity:0;transition:.25s;z-index:1000}
+  .toast{position:fixed;bottom:24px;right:24px;background:var(--surface-2);border:1px solid var(--border);border-left:3px solid var(--green);padding:12px 16px;border-radius:10px;font-size:.82rem;max-width:360px;opacity:0;transition:.25s;z-index:1000}
   .toast.show{opacity:1}
   .toast.err{border-left-color:var(--red)}
-  .status{font-size:.82rem;color:var(--muted);margin-top:8px}
+  .status{font-size:.8rem;color:var(--muted);margin-top:8px;line-height:1.4}
   @media(max-width:900px){.grid{grid-template-columns:1fr}}
 </style>
 </head>
@@ -248,10 +274,11 @@ HTML_PAGE = """
 
     <div class="panel">
       <div class="panel-title">3. Apply</div>
-      <button class="btn btn-green" style="width:100%" id="apply-all-btn" onclick="applySelected()">Apply to Selected</button>
+      <button class="btn btn-green" style="width:100%;margin-bottom:8px" id="apply-all-btn" onclick="applySelected()">Apply to Selected</button>
+      <button class="btn btn-ghost" style="width:100%;margin-bottom:8px" onclick="testEmail()">Send Test Email to Myself</button>
       <div class="status" id="apply-status"></div>
-      <div class="status" style="margin-top:12px">
-        <strong>Tip:</strong> Only jobs with a contact email will be emailed. Others are skipped.
+      <div class="status" style="margin-top:10px">
+        Jobs with an email get emailed with your resume. Jobs without an email will open their application link in a new tab.
       </div>
     </div>
   </div>
@@ -265,7 +292,7 @@ HTML_PAGE = """
           <button class="btn btn-ghost" style="padding:4px 10px;font-size:.75rem" onclick="selectNone()">Clear</button>
         </div>
       </div>
-      <div id="jobs"></div>
+      <div id="jobs" style="min-height:100px"><div style="color:var(--muted);font-size:.85rem">No jobs yet. Upload resume and scan.</div></div>
     </div>
   </div>
 </div>
@@ -283,6 +310,10 @@ function toast(msg, isErr=false){
   setTimeout(()=>t.classList.remove('show'), 3200);
 }
 
+function escapeHtml(s){
+  return String(s || '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
 async function uploadResume(){
   const file = document.getElementById('resume').files[0];
   if(!file) return;
@@ -294,7 +325,7 @@ async function uploadResume(){
     const r = await fetch('/upload-resume', {method:'POST', body: fd});
     const data = await r.json();
     if(!r.ok) throw new Error(data.detail || 'Upload failed');
-    status.textContent = `✓ Parsed ${data.chars} characters`;
+    status.textContent = `✓ Parsed ${data.chars} characters from ${file.name}`;
     toast('Resume uploaded');
   }catch(e){
     status.textContent = 'Error: ' + e.message;
@@ -350,24 +381,22 @@ function renderJobs(){
   }
   container.innerHTML = jobs.map(j => {
     const scoreCls = j.score >= 50 ? '' : 'low';
-    const urlLink = j.job_url ? `<a href="${j.job_url}" target="_blank">View posting ↗</a>` : '';
-    const contact = j.email ? `📧 ${j.email}` : (j.job_url ? '🔗 Apply via link' : '⚠ No contact');
+    const urlLink = j.job_url ? `<a href="${escapeHtml(j.job_url)}" target="_blank">View posting ↗</a>` : '';
+    const contact = j.email ? `📧 ${escapeHtml(j.email)}` : (j.job_url ? '🔗 Apply via link' : '⚠ No contact');
+    const checked = j.applied ? 'checked disabled' : '';
+    const appliedTag = j.applied ? ' <span style="color:var(--green);font-size:.72rem">· APPLIED</span>' : '';
     return `
       <div class="job-card">
-        <div>
-          <div class="job-title">${escapeHtml(j.title)}</div>
-          <div class="job-meta">${escapeHtml(j.company)} · ${escapeHtml(j.location || '—')} · ${escapeHtml(j.site || '')} ${urlLink} ${email}</div>
+        <div style="flex:1">
+          <div class="job-title">${escapeHtml(j.title)}${appliedTag}</div>
+          <div class="job-meta">${escapeHtml(j.company)} · ${escapeHtml(j.location || '—')} · ${escapeHtml(j.site || '')} · ${contact} ${urlLink}</div>
         </div>
         <div class="job-actions">
           <div class="score ${scoreCls}">${j.score}%</div>
-          <input type="checkbox" class="checkbox job-check" value="${j.id}" ${j.applied ? 'checked disabled' : ''} />
+          <input type="checkbox" class="checkbox job-check" value="${j.id}" ${checked} />
         </div>
       </div>`;
   }).join('');
-}
-
-function escapeHtml(s){
-  return String(s || '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 }
 
 function selectAll(){
@@ -376,6 +405,21 @@ function selectAll(){
 
 function selectNone(){
   document.querySelectorAll('.job-check').forEach(c => c.checked = false);
+}
+
+async function testEmail(){
+  const status = document.getElementById('apply-status');
+  status.textContent = 'Sending test email…';
+  try{
+    const r = await fetch('/test-email', {method:'POST'});
+    const data = await r.json();
+    if(!r.ok) throw new Error(data.detail || 'Test failed');
+    status.textContent = `✓ Test email sent to ${data.to}. Check your inbox.`;
+    toast('Test email sent');
+  }catch(e){
+    status.textContent = 'SMTP Error: ' + e.message;
+    toast('SMTP failed: ' + e.message, true);
+  }
 }
 
 async function applySelected(){
@@ -394,13 +438,12 @@ async function applySelected(){
     const data = await r.json();
     if(!r.ok) throw new Error(data.detail || 'Apply failed');
 
-    // Open URLs for jobs without email (in new tabs)
     data.open_urls.forEach(item => {
       window.open(item.url, '_blank');
     });
 
     status.textContent = `✓ Emailed ${data.sent.length} · Opened ${data.open_urls.length} application pages · Skipped ${data.skipped.length}`;
-    toast(`Applied to ${data.sent.length + data.open_urls.length} jobs`);
+    toast(`Emailed ${data.sent.length}, opened ${data.open_urls.length}`);
     await loadJobs();
   }catch(e){
     status.textContent = 'Error: ' + e.message;
