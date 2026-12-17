@@ -380,14 +380,11 @@ function selectNone(){
 
 async function applySelected(){
   const ids = [...document.querySelectorAll('.job-check:checked:not(:disabled)')].map(c => parseInt(c.value));
-  if(!ids.length){
-    toast('Select at least one job', true);
-    return;
-  }
+  if(!ids.length){ toast('Select at least one job', true); return; }
   const btn = document.getElementById('apply-all-btn');
   const status = document.getElementById('apply-status');
   btn.disabled = true;
-  status.textContent = `Sending ${ids.length} application(s)…`;
+  status.textContent = `Processing ${ids.length} application(s)…`;
   try{
     const r = await fetch('/apply', {
       method:'POST',
@@ -396,8 +393,14 @@ async function applySelected(){
     });
     const data = await r.json();
     if(!r.ok) throw new Error(data.detail || 'Apply failed');
-    status.textContent = `✓ Sent ${data.sent.length}, failed ${data.failed.length} (total applied: ${data.total_applied})`;
-    toast(`Sent ${data.sent.length} applications`);
+
+    // Open URLs for jobs without email (in new tabs)
+    data.open_urls.forEach(item => {
+      window.open(item.url, '_blank');
+    });
+
+    status.textContent = `✓ Emailed ${data.sent.length} · Opened ${data.open_urls.length} application pages · Skipped ${data.skipped.length}`;
+    toast(`Applied to ${data.sent.length + data.open_urls.length} jobs`);
     await loadJobs();
   }catch(e){
     status.textContent = 'Error: ' + e.message;
