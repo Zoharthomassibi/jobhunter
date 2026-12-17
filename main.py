@@ -117,7 +117,7 @@ def apply_jobs(req: ApplyRequest):
     if not STATE["resume_text"]:
         raise HTTPException(400, "Upload resume first")
 
-    sent, failed = [], []
+    sent, open_urls, skipped = [], [], []
     for jid in req.job_ids:
         if jid in STATE["applied"]:
             continue
@@ -125,24 +125,33 @@ def apply_jobs(req: ApplyRequest):
         if not job:
             continue
 
-        email = job.get("email", "").strip()
-        if not email or "@" not in email:
-            failed.append({"id": jid, "reason": "no contact email on job"})
-            continue
+        email = (job.get("email") or "").strip()
+        url = (job.get("job_url") or "").strip()
 
-        try:
-            send_application(
-                email,
-                job.get("company", "there"),
-                job.get("title", "Role"),
-                "resume.pdf",
-            )
+        if email and "@" in email:
+            try:
+                send_application(
+                    email,
+                    job.get("company", "there"),
+                    job.get("title", "Role"),
+                    "resume.pdf",
+                )
+                STATE["applied"].add(jid)
+                sent.append(jid)
+            except Exception as e:
+                skipped.append({"id": jid, "reason": str(e)})
+        elif url:
             STATE["applied"].add(jid)
-            sent.append(jid)
-        except Exception as e:
-            failed.append({"id": jid, "reason": str(e)})
+            open_urls.append({"id": jid, "url": url})
+        else:
+            skipped.append({"id": jid, "reason": "no email and no job url"})
 
-    return {"sent": sent, "failed": failed, "total_applied": len(STATE["applied"])}
+    return {
+        "sent": sent,
+        "open_urls": open_urls,
+        "skipped": skipped,
+        "total_applied": len(STATE["applied"]),
+    }
 
 
 @app.get("/", response_class=HTMLResponse)
