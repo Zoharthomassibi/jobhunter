@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html>
+<head><title>Job Hunter</title>
+<style>
+body{background:#0B0E14;color:#E6EAF2;font-family:Inter,sans-serif;padding:28px;max-width:1200px;margin:auto}
+.job{background:#121722;border:1px solid #242C3D;border-radius:10px;padding:14px;margin-bottom:10px;display:flex;justify-content:space-between;align-items:center}
+.score{font-family:monospace;font-size:1.2rem;color:#2ECC8F}
+.btn{background:#4C7DFF;color:#fff;border:none;border-radius:6px;padding:8px 14px;cursor:pointer}
+.btn-all{background:#2ECC8F}
+</style></head>
+<body>
+<h1>Job Hunter</h1>
+<div style="margin-bottom:20px">
+  <input type="file" id="resume" accept=".pdf" />
+  <button class="btn" onclick="uploadResume()">Upload Resume</button>
+  <button class="btn btn-all" onclick="scan()">Scan Jobs</button>
+  <button class="btn btn-all" onclick="applyAll()">Apply to All</button>
+</div>
+<div id="jobs"></div>
+
+<script>
+let jobs = [];
+async function uploadResume(){
+  const f = document.getElementById('resume').files[0];
+  const fd = new FormData(); fd.append('file', f);
+  await fetch('/upload-resume', {method:'POST', body:fd});
+  alert('Resume uploaded');
+}
+async function scan(){
+  const r = await fetch('/scan', {method:'POST'});
+  const d = await r.json();
+  jobs = await (await fetch('/jobs')).json();
+  render();
+}
+function render(){
+  document.getElementById('jobs').innerHTML = jobs.map(j => `
+    <div class="job">
+      <div>
+        <strong>${j.title}</strong> @ ${j.company}<br>
+        <small>${j.location || ''} · ${j.site || ''}</small>
+      </div>
+      <div style="display:flex;align-items:center;gap:12px">
+        <span class="score">${j.score}%</span>
+        <input type="checkbox" class="job-check" value="${j.id}" />
+      </div>
+    </div>
+  `).join('');
+}
+async function applyAll(){
+  const ids = [...document.querySelectorAll('.job-check:checked')].map(c => parseInt(c.value));
+  if(!ids.length){ alert('Select jobs first'); return; }
+  const r = await fetch('/apply', {
+    method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({job_ids: ids})
+  });
+  const d = await r.json();
+  alert(`Sent: ${d.sent.length}, Failed: ${d.failed.length}`);
+}
+</script>
+</body>
+</html>
