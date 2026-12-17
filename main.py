@@ -351,7 +351,7 @@ function renderJobs(){
   container.innerHTML = jobs.map(j => {
     const scoreCls = j.score >= 50 ? '' : 'low';
     const urlLink = j.job_url ? `<a href="${j.job_url}" target="_blank">View posting ↗</a>` : '';
-    const email = j.email ? `· ${j.email}` : '· no email found';
+    const contact = j.email ? `📧 ${j.email}` : (j.job_url ? '🔗 Apply via link' : '⚠ No contact');
     return `
       <div class="job-card">
         <div>
